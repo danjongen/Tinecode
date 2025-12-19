@@ -8,10 +8,32 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>WasapiLtcDecoder.TestHarness</RootNamespace>
     <AssemblyName>WasapiLtcDecoder.TestHarness</AssemblyName>
+
+    <!-- App metadata -->
+    <Product>LTC Timecode Decoder</Product>
+    <Description>Cross-platform SMPTE LTC timecode decoder</Description>
+    <Version>1.0.0</Version>
+
+    <!-- Publishing settings -->
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+
+    <!-- macOS specific -->
+    <CFBundleName>LTC Decoder</CFBundleName>
+    <CFBundleDisplayName>LTC Timecode Decoder</CFBundleDisplayName>
+    <CFBundleIdentifier>com.tinecode.ltcdecoder</CFBundleIdentifier>
+    <NSMicrophoneUsageDescription>LTC Decoder needs microphone access to capture audio input for timecode decoding.</NSMicrophoneUsageDescription>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\WasapiLtcDecoder\WasapiLtcDecoder.csproj" />
+  </ItemGroup>
+
+  <!-- Include macOS resources -->
+  <ItemGroup>
+    <None Include="macOS\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
