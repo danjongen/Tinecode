@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using NAudio.CoreAudioApi;
 using WasapiLtcDecoder.Audio;
 using WasapiLtcDecoder.Decoding;
 using WasapiLtcDecoder.Helpers;
@@ -9,13 +8,14 @@ using WasapiLtcDecoder.Models;
 namespace WasapiLtcDecoder;
 
 /// <summary>
-/// WASAPI-based LTC timecode provider for Windows.
+/// Cross-platform LTC timecode provider.
 /// Captures audio from a selected input device and decodes SMPTE LTC.
+/// Supports Windows (WASAPI) and macOS (CoreAudio).
 /// </summary>
-public sealed class WasapiLtcTimecodeProvider : ITimecodeProvider
+public sealed class LtcTimecodeProvider : ITimecodeProvider
 {
     private readonly object _lock = new();
-    private readonly WasapiCaptureWrapper _capture;
+    private IAudioCapture? _capture;
     private readonly SignalProcessor _signalProcessor;
     private readonly BiPhaseDecoder _biPhaseDecoder;
     private readonly LtcFrameParser _frameParser;
@@ -23,7 +23,7 @@ public sealed class WasapiLtcTimecodeProvider : ITimecodeProvider
 
     // Threading
     private Thread? _processingThread;
-    private readonly CancellationTokenSource _cts = new();
+    private CancellationTokenSource _cts = new();
     private readonly BlockingCollection<AudioDataEventArgs> _audioQueue = new(100);
     private readonly AutoResetEvent _frameEvent = new(false);
 
@@ -49,7 +49,6 @@ public sealed class WasapiLtcTimecodeProvider : ITimecodeProvider
 
     // Event throttling
     private DateTime _lastTimecodeEvent = DateTime.MinValue;
-    private readonly TimeSpan _minEventInterval = TimeSpan.Zero;
 
     /// <inheritdoc />
     public event EventHandler<TimecodeEventArgs>? OnTimecode;
@@ -100,19 +99,16 @@ public sealed class WasapiLtcTimecodeProvider : ITimecodeProvider
     }
 
     /// <summary>
-    /// Creates a new WASAPI LTC timecode provider.
+    /// Creates a new cross-platform LTC timecode provider.
     /// </summary>
-    public WasapiLtcTimecodeProvider()
+    public LtcTimecodeProvider()
     {
-        _capture = new WasapiCaptureWrapper();
         _signalProcessor = new SignalProcessor();
         _biPhaseDecoder = new BiPhaseDecoder();
         _frameParser = new LtcFrameParser();
         _jamSyncHandler = new JamSyncHandler();
 
-        // Wire up events
-        _capture.DataAvailable += OnAudioDataAvailable;
-        _capture.RecordingStopped += OnRecordingStopped;
+        // Wire up decoder events
         _biPhaseDecoder.BitsDecoded += OnBitsDecoded;
         _frameParser.FrameDecoded += OnFrameDecoded;
         _frameParser.FrameError += OnFrameError;
@@ -121,6 +117,8 @@ public sealed class WasapiLtcTimecodeProvider : ITimecodeProvider
         _jamSyncHandler.JamSyncEnded += OnJamSyncEnded;
 
         _currentHealth = TimecodeHealth.NoSignal();
+
+        Log(LogLevel.Info, $"LTC Timecode Provider initialized for {AudioCaptureFactory.CurrentPlatform}");
     }
 
     /// <inheritdoc />
@@ -179,16 +177,23 @@ public sealed class WasapiLtcTimecodeProvider : ITimecodeProvider
                 throw new InvalidOperationException("No device configured. Call Configure() first.");
             }
 
+            if (!AudioCaptureFactory.IsPlatformSupported)
+            {
+                throw new PlatformNotSupportedException(
+                    $"Audio capture is not supported on {AudioCaptureFactory.CurrentPlatform}");
+            }
+
             SetState(ProviderState.Starting);
 
             try
             {
-                // Initialize capture
-                var shareMode = _config.CaptureMode == CaptureMode.Shared
-                    ? AudioClientShareMode.Shared
-                    : AudioClientShareMode.Exclusive;
+                // Create platform-specific capture
+                _capture = AudioCaptureFactory.Create();
+                _capture.DataAvailable += OnAudioDataAvailable;
+                _capture.RecordingStopped += OnRecordingStopped;
 
-                _capture.Initialize(_config.DeviceId, shareMode, _config.BufferMilliseconds);
+                // Initialize capture
+                _capture.Initialize(_config.DeviceId, _config.BufferMilliseconds);
 
                 // Validate channel index
                 if (_config.ChannelIndex >= _capture.Channels)
@@ -201,6 +206,9 @@ public sealed class WasapiLtcTimecodeProvider : ITimecodeProvider
                 _biPhaseDecoder.Initialize(_capture.SampleRate);
 
                 Log(LogLevel.Info, $"Initialized capture: {_capture.SampleRate}Hz, {_capture.Channels}ch, {_capture.BitsPerSample}bit");
+
+                // Reset cancellation token
+                _cts = new CancellationTokenSource();
 
                 // Start processing thread
                 _processingThread = new Thread(ProcessingLoop)
@@ -219,6 +227,7 @@ public sealed class WasapiLtcTimecodeProvider : ITimecodeProvider
             }
             catch (Exception ex)
             {
+                CleanupCapture();
                 SetState(ProviderState.Error, ex.Message);
                 Log(LogLevel.Error, $"Failed to start: {ex.Message}");
                 throw;
@@ -246,7 +255,7 @@ public sealed class WasapiLtcTimecodeProvider : ITimecodeProvider
 
             try
             {
-                _capture.Stop();
+                _capture?.Stop();
                 _cts.Cancel();
 
                 _processingThread?.Join(TimeSpan.FromSeconds(2));
@@ -254,6 +263,8 @@ public sealed class WasapiLtcTimecodeProvider : ITimecodeProvider
 
                 // Clear queue
                 while (_audioQueue.TryTake(out _)) { }
+
+                CleanupCapture();
 
                 SetState(ProviderState.Stopped);
                 Log(LogLevel.Info, "Stopped LTC decoding");
@@ -275,13 +286,13 @@ public sealed class WasapiLtcTimecodeProvider : ITimecodeProvider
     /// <inheritdoc />
     public IReadOnlyList<AudioDeviceInfo> ListInputDevices()
     {
-        return WasapiCaptureWrapper.ListInputDevices();
+        return AudioCaptureFactory.ListInputDevices();
     }
 
     /// <inheritdoc />
     public AudioDeviceInfo? GetDefaultInputDevice()
     {
-        return WasapiCaptureWrapper.GetDefaultInputDevice();
+        return AudioCaptureFactory.GetDefaultInputDevice();
     }
 
     /// <inheritdoc />
@@ -324,6 +335,17 @@ public sealed class WasapiLtcTimecodeProvider : ITimecodeProvider
         }
     }
 
+    private void CleanupCapture()
+    {
+        if (_capture != null)
+        {
+            _capture.DataAvailable -= OnAudioDataAvailable;
+            _capture.RecordingStopped -= OnRecordingStopped;
+            _capture.Dispose();
+            _capture = null;
+        }
+    }
+
     private void OnAudioDataAvailable(object? sender, AudioDataEventArgs e)
     {
         // Queue audio for processing (don't block audio callback)
@@ -335,7 +357,7 @@ public sealed class WasapiLtcTimecodeProvider : ITimecodeProvider
         }
     }
 
-    private void OnRecordingStopped(object? sender, NAudio.Wave.StoppedEventArgs e)
+    private void OnRecordingStopped(object? sender, CaptureStoppedEventArgs e)
     {
         if (e.Exception != null)
         {
@@ -636,13 +658,17 @@ public sealed class WasapiLtcTimecodeProvider : ITimecodeProvider
         _disposed = true;
 
         Stop();
-
-        _capture.DataAvailable -= OnAudioDataAvailable;
-        _capture.RecordingStopped -= OnRecordingStopped;
-        _capture.Dispose();
+        CleanupCapture();
 
         _audioQueue.Dispose();
         _cts.Dispose();
         _frameEvent.Dispose();
     }
+}
+
+/// <summary>
+/// Alias for backward compatibility with Windows-only code.
+/// </summary>
+public sealed class WasapiLtcTimecodeProvider : LtcTimecodeProvider
+{
 }

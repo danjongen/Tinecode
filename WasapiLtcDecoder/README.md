@@ -1,10 +1,10 @@
-# WASAPI LTC Timecode Decoder
+# Cross-Platform LTC Timecode Decoder
 
-A production-grade C# .NET 8 module for decoding SMPTE LTC (Linear Timecode) from audio input devices on Windows using WASAPI.
+A production-grade C# .NET 8 module for decoding SMPTE LTC (Linear Timecode) from audio input devices. Supports **Windows** (WASAPI) and **macOS** (CoreAudio).
 
 ## Features
 
-- **WASAPI Audio Capture**: Low-latency audio capture using Windows Audio Session API
+- **Cross-Platform**: Windows (WASAPI) and macOS (CoreAudio) support
 - **LTC Decoding**: Full bi-phase mark decoding with clock recovery
 - **Multi-Channel Support**: Select any input channel from multichannel devices
 - **Frame Rate Support**: 24, 25, 29.97 (NDF/DF), and 30 fps with auto-detection
@@ -13,11 +13,26 @@ A production-grade C# .NET 8 module for decoding SMPTE LTC (Linear Timecode) fro
 - **Health Monitoring**: Real-time signal quality, dropout count, and error rates
 - **Thread-Safe**: Designed for continuous multi-hour operation
 
+## Platform Support
+
+| Platform | Audio API | Status |
+|----------|-----------|--------|
+| Windows 10/11 | WASAPI | ✅ Fully supported |
+| macOS 12+ | CoreAudio | ✅ Fully supported |
+| Linux | - | ❌ Not yet supported |
+
 ## Requirements
 
+### Windows
 - Windows 10/11
 - .NET 8.0 SDK or later
-- Audio input device (USB interface, onboard audio, SDI audio device)
+- Audio input device
+
+### macOS
+- macOS 12 (Monterey) or later
+- .NET 8.0 SDK or later
+- Audio input device
+- Terminal/app must have microphone permission
 
 ## Building
 
@@ -32,14 +47,21 @@ dotnet build WasapiLtcDecoder.sln -c Release
 dotnet run --project WasapiLtcDecoder.TestHarness -c Release
 ```
 
+### macOS-Specific Notes
+
+On first run, macOS will prompt for microphone access. Grant permission in:
+**System Preferences → Security & Privacy → Privacy → Microphone**
+
+If running from Terminal, ensure Terminal.app has microphone access.
+
 ## Quick Start
 
 ```csharp
 using WasapiLtcDecoder;
 using WasapiLtcDecoder.Models;
 
-// Create the provider
-using var provider = new WasapiLtcTimecodeProvider();
+// Create the provider (works on Windows and macOS)
+using var provider = new LtcTimecodeProvider();
 
 // Subscribe to events
 provider.OnTimecode += (sender, e) =>
@@ -81,10 +103,12 @@ provider.Stop();
 
 ## API Reference
 
-### ITimecodeProvider Interface
+### LtcTimecodeProvider Class
+
+The main cross-platform provider class. Also available as `WasapiLtcTimecodeProvider` for backward compatibility.
 
 ```csharp
-public interface ITimecodeProvider : IDisposable
+public class LtcTimecodeProvider : ITimecodeProvider
 {
     // Events
     event EventHandler<TimecodeEventArgs>? OnTimecode;
@@ -149,12 +173,19 @@ public readonly struct TimecodeFrame
 
 ## Supported Devices and Formats
 
-### Audio Interfaces
-- USB audio interfaces (any brand with ASIO/WASAPI support)
+### Windows Audio Interfaces
+- USB audio interfaces (any brand with WASAPI support)
 - Onboard audio (Realtek, etc.) with line-in or mic input
 - SDI embedders that expose audio as Windows audio devices
 - HDMI/DisplayPort audio capture devices
 - Professional audio interfaces (RME, MOTU, Focusrite, etc.)
+
+### macOS Audio Interfaces
+- Built-in audio input (MacBook mic, etc.)
+- USB audio interfaces
+- Thunderbolt audio interfaces
+- Aggregate audio devices
+- Professional interfaces (Universal Audio, Apogee, etc.)
 
 ### Sample Rates
 - 44.1 kHz (CD quality)
@@ -211,7 +242,7 @@ LTC is an audio signal, and proper levels are critical for reliable decoding.
 | Confidence < 50 | Noise or interference | Shield cables, separate from power |
 | Frequent sync losses | Cable issue or level | Replace cable, check termination |
 
-### Device Issues
+### Windows-Specific Issues
 
 | Symptom | Likely Cause | Solution |
 |---------|--------------|----------|
@@ -219,9 +250,21 @@ LTC is an audio signal, and proper levels are critical for reliable decoding.
 | Capture fails to start | Device in use | Close other audio apps |
 | Exclusive mode fails | Device doesn't support | Use shared mode |
 
+### macOS-Specific Issues
+
+| Symptom | Likely Cause | Solution |
+|---------|--------------|----------|
+| No devices found | No microphone permission | Grant in System Preferences |
+| Device not listed | Aggregate device issue | Check Audio MIDI Setup |
+| Silent capture | Wrong input selected | Check Sound preferences |
+
 ## Test Harness Usage
 
 ```bash
+# Windows
+dotnet run --project WasapiLtcDecoder.TestHarness
+
+# macOS
 dotnet run --project WasapiLtcDecoder.TestHarness
 ```
 
@@ -238,14 +281,14 @@ dotnet run --project WasapiLtcDecoder.TestHarness
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                    WasapiLtcTimecodeProvider                │
+│                     LtcTimecodeProvider                     │
 ├─────────────────────────────────────────────────────────────┤
 │  ┌─────────────┐   ┌───────────────┐   ┌────────────────┐  │
-│  │   WASAPI    │──▶│    Signal     │──▶│   Bi-Phase     │  │
-│  │   Capture   │   │   Processor   │   │   Decoder      │  │
-│  └─────────────┘   └───────────────┘   └────────────────┘  │
-│         │                                      │            │
-│         │                                      ▼            │
+│  │ Platform    │──▶│    Signal     │──▶│   Bi-Phase     │  │
+│  │ Audio       │   │   Processor   │   │   Decoder      │  │
+│  │ (WASAPI/    │   └───────────────┘   └────────────────┘  │
+│  │  CoreAudio) │                              │            │
+│  └─────────────┘                              ▼            │
 │         │         ┌───────────────┐   ┌────────────────┐   │
 │         │         │   Jam Sync    │◀──│   LTC Frame    │   │
 │         │         │   Handler     │   │   Parser       │   │
@@ -257,6 +300,22 @@ dotnet run --project WasapiLtcDecoder.TestHarness
 │  │    OnTimecode  │  OnHealth  │  OnStateChanged │ OnLog │  │
 │  └──────────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────┘
+```
+
+### Platform Abstraction
+
+```
+┌──────────────────┐
+│  IAudioCapture   │  ← Abstract interface
+└────────┬─────────┘
+         │
+    ┌────┴────┐
+    │         │
+┌───▼───┐ ┌───▼────┐
+│WASAPI │ │CoreAudio│
+│Capture│ │Capture  │
+└───────┘ └─────────┘
+Windows    macOS
 ```
 
 ## LTC Frame Format
@@ -298,10 +357,19 @@ The provider is designed to be thread-safe:
 - All public methods are thread-safe
 
 For UI integration, marshal events to the UI thread:
+
 ```csharp
+// WPF
 provider.OnTimecode += (sender, e) =>
 {
     Dispatcher.Invoke(() => UpdateTimecodeDisplay(e.Frame));
+};
+
+// macOS (AppKit)
+provider.OnTimecode += (sender, e) =>
+{
+    NSApplication.SharedApplication.InvokeOnMainThread(() =>
+        UpdateTimecodeDisplay(e.Frame));
 };
 ```
 

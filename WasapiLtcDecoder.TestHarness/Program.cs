@@ -1,15 +1,18 @@
+using System.Runtime.InteropServices;
 using WasapiLtcDecoder;
+using WasapiLtcDecoder.Audio;
 using WasapiLtcDecoder.Interfaces;
 using WasapiLtcDecoder.Models;
 
 namespace WasapiLtcDecoder.TestHarness;
 
 /// <summary>
-/// Test harness for the WASAPI LTC Timecode Decoder.
+/// Test harness for the cross-platform LTC Timecode Decoder.
+/// Supports Windows (WASAPI) and macOS (CoreAudio).
 /// </summary>
 public class Program
 {
-    private static WasapiLtcTimecodeProvider? _provider;
+    private static LtcTimecodeProvider? _provider;
     private static DateTime _lastTimecodeDisplay = DateTime.MinValue;
     private static DateTime _lastHealthDisplay = DateTime.MinValue;
     private static readonly TimeSpan TimecodeDisplayInterval = TimeSpan.FromMilliseconds(100); // 10 fps max
@@ -20,15 +23,38 @@ public class Program
 
     public static async Task Main(string[] args)
     {
-        Console.Title = "WASAPI LTC Decoder Test Harness";
+        string platform = AudioCaptureFactory.CurrentPlatform;
+        string title = $"LTC Decoder Test Harness ({platform})";
+
+        try
+        {
+            Console.Title = title;
+        }
+        catch
+        {
+            // Console.Title may not be supported on all platforms
+        }
+
         Console.WriteLine("╔══════════════════════════════════════════════════════════════╗");
-        Console.WriteLine("║           WASAPI LTC Timecode Decoder Test Harness           ║");
+        Console.WriteLine($"║        LTC Timecode Decoder Test Harness ({platform,7})        ║");
         Console.WriteLine("╚══════════════════════════════════════════════════════════════╝");
         Console.WriteLine();
 
+        // Check platform support
+        if (!AudioCaptureFactory.IsPlatformSupported)
+        {
+            Console.ForegroundColor = ConsoleColor.Red;
+            Console.WriteLine($"ERROR: {platform} is not currently supported.");
+            Console.WriteLine("Supported platforms: Windows, macOS");
+            Console.ResetColor();
+            Console.WriteLine("\nPress any key to exit...");
+            Console.ReadKey();
+            return;
+        }
+
         _verbose = args.Contains("--verbose") || args.Contains("-v");
 
-        using var provider = new WasapiLtcTimecodeProvider();
+        using var provider = new LtcTimecodeProvider();
         _provider = provider;
 
         // Subscribe to events
@@ -45,6 +71,14 @@ public class Program
             Console.ForegroundColor = ConsoleColor.Red;
             Console.WriteLine("ERROR: No audio input devices found!");
             Console.ResetColor();
+
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                Console.WriteLine("\nOn macOS, ensure:");
+                Console.WriteLine("  - Terminal has microphone access (System Preferences > Security & Privacy > Privacy > Microphone)");
+                Console.WriteLine("  - An audio input device is connected");
+            }
+
             Console.WriteLine("\nPress any key to exit...");
             Console.ReadKey();
             return;
@@ -62,6 +96,10 @@ public class Program
             Console.WriteLine($"  [{i + 1}] {device.FriendlyName}{defaultMark}");
             Console.ForegroundColor = ConsoleColor.DarkGray;
             Console.WriteLine($"      {device.ChannelCount}ch @ {device.SampleRate}Hz, {device.BitsPerSample}-bit");
+            if (!string.IsNullOrEmpty(device.Interface))
+            {
+                Console.WriteLine($"      Interface: {device.Interface}");
+            }
             Console.ResetColor();
         }
 

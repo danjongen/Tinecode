@@ -8,11 +8,22 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>WasapiLtcDecoder</RootNamespace>
     <AssemblyName>WasapiLtcDecoder</AssemblyName>
-    <Description>WASAPI-based LTC (Linear Timecode) decoder for Windows</Description>
+    <Description>Cross-platform LTC (Linear Timecode) decoder for Windows and macOS</Description>
   </PropertyGroup>
 
-  <ItemGroup>
+  <!-- Windows-specific dependencies -->
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+  </ItemGroup>
+
+  <!-- Compile Windows-specific files only on Windows -->
+  <ItemGroup Condition="!$([MSBuild]::IsOSPlatform('Windows'))">
+    <Compile Remove="Audio/WasapiCapture.cs" />
+  </ItemGroup>
+
+  <!-- Compile macOS-specific files only on macOS -->
+  <ItemGroup Condition="!$([MSBuild]::IsOSPlatform('OSX'))">
+    <Compile Remove="Audio/CoreAudioCapture.cs" />
   </ItemGroup>
 
 </Project>
